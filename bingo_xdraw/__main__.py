@@ -3,13 +3,17 @@ import pygame
 import FreeSimpleGUI as sg
 import azure.cognitiveservices.speech as speechsdk
 
-from bingo_utils import (save_numbers_to_file, load_numbers_from_file, withdraw_number, 
-                         cancel_withdraw, add_number, check_bingo, initialize_speech_service, 
-                         speak_local_tts, speak_google_tts)
+# Absolute import: PyInstaller runs __main__.py as a top-level script, where a
+# relative import would fail. Works for both `python -m bingo_xdraw` and frozen.
+from bingo_xdraw.utils import (save_numbers_to_file, load_numbers_from_file, withdraw_number,
+                               cancel_withdraw, add_number, check_bingo, initialize_speech_service,
+                               speak_local_tts, speak_google_tts, get_resource_path,
+                               get_bingo_data_path)
 
 if __name__ == "__main__":
-    # Initialize speech service for additional voice features, or Google TTS / local TTS can be used
-    speech_config, audio_config, voice_languages = initialize_speech_service(dotenv_path="user_files/secrets.env")
+    # Initialize speech service for additional voice features, or Google TTS / local TTS can be used.
+    # Defaults resolve user_files/secrets.env (next to the exe/script) and the bundled voice_languages.json.
+    speech_config, audio_config, voice_languages = initialize_speech_service()
     use_azure = speech_config is not None and audio_config is not None  # Determine if Azure is available
 
     # Set the theme for the GUI
@@ -18,11 +22,12 @@ if __name__ == "__main__":
     # Initialize pygame mixer
     pygame.mixer.init()
 
-    # Load sound files
-    withdraw_sounds = [pygame.mixer.Sound("sounds/withdraw.mp3"), pygame.mixer.Sound("sounds/withdraw_2.mp3")]
-    cancel_sound = pygame.mixer.Sound("sounds/cancel_withdraw.mp3")
-    win_sound = pygame.mixer.Sound("sounds/bingo_win.wav")
-    loss_sound = pygame.mixer.Sound("sounds/bingo_loss.mp3")
+    # Load sound files (bundled assets: sys._MEIPASS when frozen, else <repo>/assets/)
+    withdraw_sounds = [pygame.mixer.Sound(str(get_resource_path("assets", "sounds", "withdraw.mp3"))),
+                       pygame.mixer.Sound(str(get_resource_path("assets", "sounds", "withdraw_2.mp3")))]
+    cancel_sound = pygame.mixer.Sound(str(get_resource_path("assets", "sounds", "cancel_withdraw.mp3")))
+    win_sound = pygame.mixer.Sound(str(get_resource_path("assets", "sounds", "bingo_win.wav")))
+    loss_sound = pygame.mixer.Sound(str(get_resource_path("assets", "sounds", "bingo_loss.mp3")))
 
     # Set lower volume to withdraw_sounds
     for sound in withdraw_sounds:
@@ -31,8 +36,9 @@ if __name__ == "__main__":
     # Default max bingo number
     max_bingo_number = 0
 
-    # Initialize bingo_numbers and withdrawn_numbers
-    bingo_numbers, withdrawn_numbers = load_numbers_from_file("user_files/bingo_data.pkl", max_bingo_number)
+    # Initialize bingo_numbers and withdrawn_numbers (writable, next to the exe/script)
+    bingo_data_path = str(get_bingo_data_path())
+    bingo_numbers, withdrawn_numbers = load_numbers_from_file(bingo_data_path, max_bingo_number)
 
     # Define the layout of the GUI
     layout = [
@@ -64,14 +70,15 @@ if __name__ == "__main__":
     ]
 
     # Create the window with resizable option
-    window = sg.Window("BingoXDraw", layout, resizable=True, finalize=True, size=(800, 600), icon="user_files/bingo_icon.ico")
+    window = sg.Window("BingoXDraw", layout, resizable=True, finalize=True, size=(800, 600),
+                       icon=str(get_resource_path("assets", "bingo_icon.ico")))
 
     while True:
         event, values = window.read()
 
         if event == sg.WIN_CLOSED or event == "Exit":
             # Save current state before closing the window
-            save_numbers_to_file("user_files/bingo_data.pkl", bingo_numbers, withdrawn_numbers)
+            save_numbers_to_file(bingo_data_path, bingo_numbers, withdrawn_numbers)
             break
         elif event == "Withdraw Number":
             # Play a random withdrawn sound
@@ -159,7 +166,7 @@ if __name__ == "__main__":
                     window["-BingoNumbers-"].update(", ".join(map(str, bingo_numbers)))
                     window["-WithdrawnNumbers-"].update("")
                     # Save the new state to the file
-                    save_numbers_to_file("user_files/bingo_data.pkl", bingo_numbers, withdrawn_numbers)
+                    save_numbers_to_file(bingo_data_path, bingo_numbers, withdrawn_numbers)
                 except ValueError:
                     sg.popup("Invalid input. Please enter a valid number for Max Bingo Number.")
         elif event == "Check Numbers":

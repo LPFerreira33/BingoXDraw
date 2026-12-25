@@ -1,0 +1,126 @@
+name: Build BingoXDraw binaries
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create virtual environment and install dependencies
+        shell: bash
+        run: |
+          python -m venv .build-venv
+          if [ -x .build-venv/bin/python ]; then
+            .build-venv/bin/python -m pip install --upgrade pip
+            .build-venv/bin/python -m pip install -r requirements.txt
+            PY=.build-venv/bin/python
+          else
+            .build-venv/Scripts/python.exe -m pip install --upgrade pip
+            .build-venv/Scripts/python.exe -m pip install -r requirements.txt
+            PY=.build-venv/Scripts/python.exe
+          fi
+          echo "TEST_PY=$PY" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        shell: bash
+        run: "$TEST_PY -m pytest tests/ -q"
+
+  build:
+    name: Build single-file binary (${{ matrix.os }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create virtual environment and install dependencies
+        shell: bash
+        run: |
+          python -m venv .build-venv
+          if [ -x .build-venv/bin/python ]; then
+            .build-venv/bin/python -m pip install --upgrade pip
+            .build-venv/bin/python -m pip install -r requirements.txt pyinstaller
+            PY=.build-venv/bin/python
+          else
+            .build-venv/Scripts/python.exe -m pip install --upgrade pip
+            .build-venv/Scripts/python.exe -m pip install -r requirements.txt pyinstaller
+            PY=.build-venv/Scripts/python.exe
+          fi
+          echo "BUILD_PY=$PY" >> "$GITHUB_ENV"
+
+      - name: Build single-file executable
+        shell: bash
+        run: "$BUILD_PY -m PyInstaller --noconfirm --clean BingoXDraw.spec"
+
+      - name: Make Linux binary executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: chmod +x dist/BingoXDraw
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BingoXDraw-${{ runner.os }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Package release archives
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package Windows (.zip) and Linux (.tar.gz) releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release staging-win staging-linux
+
+          cp artifacts/BingoXDraw-Windows/BingoXDraw.exe staging-win/
+          cp user_files/secrets.env.example staging-win/
+          (cd staging-win && zip -r ../release/BingoXDraw-windows.zip .)
+
+          cp artifacts/BingoXDraw-Linux/BingoXDraw staging-linux/
+          cp user_files/secrets.env.example staging-linux/
+          chmod +x staging-linux/BingoXDraw
+          tar -czf release/BingoXDraw-linux.tar.gz -C staging-linux .
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*

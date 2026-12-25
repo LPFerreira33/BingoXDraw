@@ -1,15 +1,72 @@
 import os
+import sys
 import json
+import time
 import pickle
 import tempfile
 import subprocess
 import platform
+from pathlib import Path
 import pygame
 import numpy as np
 import azure.cognitiveservices.speech as speechsdk
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Tuple, Dict, Any, Union
 from dotenv import load_dotenv
 from gtts import gTTS
+
+
+# ---------------------------------------------------------------------------
+# Path helpers
+#
+# When running from source, assets live in <repo>/assets/. When frozen with
+# PyInstaller (--onefile), read-only assets are extracted to sys._MEIPASS,
+# while user data (secrets.env, bingo_data.pkl) must stay writable next to
+# the executable, never inside the temporary extraction folder.
+# ---------------------------------------------------------------------------
+
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def _repo_root() -> Path:
+    # bingo_xdraw/utils.py -> repo root is the package's parent directory
+    return Path(__file__).resolve().parent.parent
+
+
+def get_resource_path(*parts: str) -> Path:
+    """Absolute path to a read-only bundled asset under assets/."""
+    if _is_frozen() and hasattr(sys, "_MEIPASS"):
+        base = Path(sys._MEIPASS)
+    else:
+        base = _repo_root()
+    return base.joinpath(*parts)
+
+
+def get_user_files_dir() -> Path:
+    """Writable user_files/ directory next to the exe (frozen) or repo root."""
+    if _is_frozen():
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = _repo_root()
+    user_files = base / "user_files"
+    user_files.mkdir(parents=True, exist_ok=True)
+    return user_files
+
+
+def get_secrets_path() -> Path:
+    return get_user_files_dir() / "secrets.env"
+
+
+def get_bingo_data_path() -> Path:
+    return get_user_files_dir() / "bingo_data.pkl"
+
+
+def get_voice_languages_path() -> Path:
+    """Bundled voice_languages.json, falling back to a user_files/ copy."""
+    bundled = get_resource_path("assets", "voice_languages.json")
+    if bundled.is_file():
+        return bundled
+    return get_user_files_dir() / "voice_languages.json"
 
 
 def save_numbers_to_file(filename: str, bingo_numbers: List[int], withdrawn_numbers: List[int]) -> None:
@@ -130,6 +187,26 @@ def check_bingo(numbers_to_check: List[int], withdrawn_numbers: List[int]) -> Tu
     return result, all(status)
 
 
+def _play_and_wait(tmp_path: str, timeout: float = 60.0) -> None:
+    """Play a generated audio file with pygame, waiting until playback ends.
+
+    pygame's music.play() is asynchronous, so deleting the temp file
+    immediately (as before) could truncate the announcement. Poll get_busy()
+    with a timeout instead; in mocked tests get_busy() reports not busy.
+    """
+    pygame.mixer.init()
+    pygame.mixer.music.load(tmp_path)
+    pygame.mixer.music.play()
+    deadline = time.monotonic() + timeout
+    try:
+        while pygame.mixer.music.get_busy() and time.monotonic() < deadline:
+            time.sleep(0.1)
+    except Exception:
+        # e.g. mixer not actually initialized (unit tests mock init/play):
+        # treat as playback finished rather than aborting cleanup.
+        pass
+
+
 def speak_local_tts(text: str, language: str = "en") -> None:
     """
     Synthesize and play text using eSpeak (offline, no internet required).
@@ -158,14 +235,12 @@ def speak_local_tts(text: str, language: str = "en") -> None:
         command = [espeak_cmd, "-v", language, "-w", tmp_path, text]
         subprocess.run(command, capture_output=True, check=True)
         
-        # Play the audio using pygame
-        pygame.mixer.init()
-        pygame.mixer.music.load(tmp_path)
-        pygame.mixer.music.play()
-        
+        # Play the audio using pygame, waiting for playback to finish
+        _play_and_wait(tmp_path)
+
         # Clean up temporary file
         os.remove(tmp_path)
-                
+
     except FileNotFoundError:
         print("Error: espeak or espeak-ng not found.")
         if platform.system() == "Darwin":  # macOS
@@ -203,11 +278,10 @@ def speak_google_tts(text: str, language: str = "en") -> None:
         
         tts.save(tmp_path)
         
-        # Play the audio using pygame (already available in project)
-        pygame.mixer.init()
-        pygame.mixer.music.load(tmp_path)
-        pygame.mixer.music.play()
-        
+        # Play the audio using pygame (already available in project),
+        # waiting for playback to finish
+        _play_and_wait(tmp_path)
+
         # Clean up temporary file
         os.remove(tmp_path)
                 
@@ -215,19 +289,29 @@ def speak_google_tts(text: str, language: str = "en") -> None:
         print(f"Error with gTTS: {e}")
 
 
-def initialize_speech_service(dotenv_path="user_files/secrets.env", voice_languages_file="user_files/voice_languages.json") -> Tuple[Optional[Any], Optional[Any], Dict[str, Dict[str, str]]]:
+def initialize_speech_service(
+    dotenv_path: Optional[Union[str, os.PathLike]] = None,
+    voice_languages_file: Optional[Union[str, os.PathLike]] = None,
+) -> Tuple[Optional[Any], Optional[Any], Dict[str, Dict[str, str]]]:
     """
     Initializes the speech service with either Azure Speech Service or local gTTS.
 
     Parameters:
-    - dotenv_path (str): The path to the .env file containing the Azure Speech API keys.
-    - voice_languages_file (str): The path to the JSON file containing voice language configurations.
+    - dotenv_path (str | Path | None): The path to the .env file containing the Azure Speech API keys.
+        Defaults to user_files/secrets.env next to the executable (frozen) or script.
+    - voice_languages_file (str | Path | None): The path to the JSON file containing voice language configurations.
+        Defaults to the bundled voice_languages.json.
 
     Returns:
         tuple: A tuple containing (speech_config, audio_config, voice_languages) for Azure,
                or (None, None, voice_languages) for local TTS.
     """
-    # Load environment variables from .env file
+    if dotenv_path is None:
+        dotenv_path = get_secrets_path()
+    if voice_languages_file is None:
+        voice_languages_file = get_voice_languages_path()
+
+    # Load environment variables from .env file (no-op if it does not exist)
     load_dotenv(dotenv_path)
 
     # Open and load the voice languages file

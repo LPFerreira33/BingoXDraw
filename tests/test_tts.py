@@ -20,7 +20,7 @@ from unittest.mock import patch, MagicMock
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from bingo_utils import (
+from bingo_xdraw.utils import (
     speak_local_tts,
     speak_google_tts,
     initialize_speech_service,
@@ -91,7 +91,7 @@ class TestLocalTTS:
 class TestGoogleTTS:
     """Tests for Google Text-to-Speech (gTTS)"""
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')
     @patch('pygame.mixer.music.play')
@@ -111,7 +111,7 @@ class TestGoogleTTS:
         mock_load.assert_called_once()
         mock_play.assert_called_once()
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')
     @patch('pygame.mixer.music.play')
@@ -128,7 +128,7 @@ class TestGoogleTTS:
         # Verify gTTS was called for each language
         assert mock_gtts.call_count == len(languages)
 
-    @patch('bingo_utils.gTTS', side_effect=Exception("Network error"))
+    @patch('bingo_xdraw.utils.gTTS', side_effect=Exception("Network error"))
     def test_speak_google_tts_network_error(self, mock_gtts):
         """Test Google TTS when network is unavailable"""
         # Should not raise an exception, only print error message
@@ -136,7 +136,7 @@ class TestGoogleTTS:
         
         mock_gtts.assert_called_once()
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')
     @patch('pygame.mixer.music.play')
@@ -151,7 +151,7 @@ class TestGoogleTTS:
         # Verify os.remove was called for temp file cleanup
         assert mock_remove.called
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')
     @patch('pygame.mixer.music.play')
@@ -264,7 +264,7 @@ class TestSpeechServiceInitialization:
 class TestTTSIntegration:
     """Integration tests for TTS functionality"""
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('subprocess.run')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')
@@ -302,7 +302,7 @@ class TestTTSIntegration:
         test_texts = [short_text, medium_text, long_text]
         
         # Test Google TTS with various lengths
-        with patch('bingo_utils.gTTS'):
+        with patch('bingo_xdraw.utils.gTTS'):
             with patch('pygame.mixer.init'):
                 with patch('pygame.mixer.music.load'):
                     with patch('pygame.mixer.music.play'):
@@ -317,7 +317,7 @@ class TestTTSIntegration:
                         for text in test_texts:
                             speak_local_tts(text)
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     def test_google_tts_special_characters_handling(self, mock_gtts):
         """Test Google TTS with special characters in text"""
         mock_tts_instance = MagicMock()
@@ -366,7 +366,7 @@ class TestTTSIntegration:
         # Verify subprocess.run was called for each text
         assert mock_run.call_count == len(special_texts)
 
-    @patch('bingo_utils.gTTS')
+    @patch('bingo_xdraw.utils.gTTS')
     @patch('subprocess.run')
     @patch('pygame.mixer.init')
     @patch('pygame.mixer.music.load')

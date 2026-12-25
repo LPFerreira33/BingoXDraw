@@ -41,27 +41,23 @@ BingoXDraw now supports three TTS providers:
 All three providers support the same 12+ languages and can be switched seamlessly.
 
 
-## 📐 How to Install
+## 📥 How to Run (End Users)
 
-### Standard Installation
-Create a virtual environment and install dependencies:
-```shell
-python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
+Download the latest release from the [Releases](../../releases) page:
 
-### Optional: Azure Speech Setup
-To use Azure Speech Service for premium voice quality:
+- **Windows**: `BingoXDraw-windows.zip` — unzip and double-click `BingoXDraw.exe`.
+- **Linux**: `BingoXDraw-linux.tar.gz` — extract and double-click `BingoXDraw` (or run `./BingoXDraw` from a terminal).
 
-1. Create a `secrets.env` file in the `user_files` folder
-2. Add your Azure Speech credentials:
+No Python installation is required: each release is a single-file executable built with PyInstaller (it is slower to start than an installed app, as it extracts its bundled assets on launch).
+
+On first launch, a `user_files/` folder is created next to the executable. It stores `bingo_data.pkl` (your game state) and your `secrets.env` if you use Azure Speech. To use Azure Speech, copy the included `secrets.env.example` to `user_files/secrets.env` and fill in:
+
 ```env
 SPEECH_KEY=your_azure_speech_key
 SPEECH_REGION=your_azure_speech_region
 ```
 
-If Azure credentials are not provided, the app will automatically use Google Text-to-Speech (gTTS).
+If Azure credentials are not provided, the app will automatically use Google Text-to-Speech.
 
 ### Optional: Local (eSpeak) Setup (for offline TTS)
 For completely offline text-to-speech without internet:
@@ -86,25 +82,56 @@ pulseaudio --start
 
 Note: Audio output is optional - text-to-speech synthesis works fine without it. PulseAudio is only needed if you want to hear the audio announcements in WSL.
 
-## 🎮 How to Run
-To run the application, execute:
+
+## 🛠️ Developer Setup
+
+Prerequisite: **Python 3.12** (with pip and venv). Python is not auto-installed.
+
 ```shell
-python bingo_ui.py
+python3 -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m bingo_xdraw
 ```
-Or execute the `bingo_ui_nb.ipynb` notebook.
+
+The `notebooks/bingo_ui_nb.ipynb` notebook contains an older copy of the UI for exploration; `python -m bingo_xdraw` is the current entry point.
+
+## 📁 Project Structure
+
+```text
+bingo_xdraw/    Python package: utils.py (logic, persistence, TTS), __main__.py (GUI)
+assets/         Bundled assets: sounds/, voice_languages.json, bingo_icon.ico, images/
+tests/          pytest suite (core logic, TTS, path helpers)
+scripts/        Manual single-file builds: build_windows.bat, build_linux.sh
+user_files/     Writable runtime state (gitignored): secrets.env, bingo_data.pkl
+notebooks/      Legacy Jupyter copy of the UI
+.github/        CI: tests + Windows/Linux single-file builds, release packaging
+BingoXDraw.spec PyInstaller single-file build spec (used by scripts and CI)
+```
+
+
+## 🔨 Building the Single-File Binaries
+
+Binaries are built by GitHub Actions (`.github/workflows/build.yml`, Python 3.12 matrix on Windows and Linux) and attached to GitHub Releases on `v*` tags. To build locally, run one of:
+
+```shell
+scripts\build_windows.bat   # Windows -> dist\BingoXDraw.exe
+./scripts/build_linux.sh    # Linux   -> dist/BingoXDraw
+```
+
+Both scripts create a separate `.build-venv`, install `requirements.txt` + PyInstaller, and run `pyinstaller --noconfirm --clean BingoXDraw.spec`. The scripted build and the CI build use the same spec and produce the same single-file executable.
 
 
 ## 🧪 Testing
 
-The project includes comprehensive unit tests and edge case tests using pytest.
+The project includes unit tests for the core logic and the TTS functions using pytest.
 
-### Run Tests
 ```shell
 pytest tests/
 ```
 
-### Run Tests with Coverage Report
 To run tests with coverage analysis:
+
 ```shell
 coverage run -m pytest tests/
 coverage report -m
@@ -113,7 +140,7 @@ coverage report -m
 
 ### 🖼️ UI Example of Withdrawing a Number
 
-<img src="./readme_images/BingoXDraw_ui.png" alt="BingoXDraw_ui" style="max-width: 50%;"/>
+<img src="./assets/images/BingoXDraw_ui.png" alt="BingoXDraw_ui" style="max-width: 50%;"/>
 
 
 ## ⚖️ LICENSE

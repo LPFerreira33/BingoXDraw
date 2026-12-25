@@ -17,8 +17,13 @@
 venv/
 env/
 .venv/
+.build-venv/
 *.pyc
 __pycache__/
+
+# Ignore PyInstaller build outputs
+build/
+dist/
 
 # Custom ignore rules
 .coverage

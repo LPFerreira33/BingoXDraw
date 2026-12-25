@@ -24,7 +24,7 @@ from pathlib import Path
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from bingo_utils import (
+from bingo_xdraw.utils import (
     save_numbers_to_file,
     load_numbers_from_file,
     withdraw_number,
