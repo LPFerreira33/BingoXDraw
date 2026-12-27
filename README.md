@@ -83,6 +83,15 @@ pulseaudio --start
 Note: Audio output is optional - text-to-speech synthesis works fine without it. PulseAudio is only needed if you want to hear the audio announcements in WSL.
 
 
+## 🌐 Web Status Page
+
+While the app is running, a read-only status page is served for other devices on the same Wi-Fi/LAN:
+
+- **This PC**: http://127.0.0.1:8000/
+- **Other devices**: http://\<this PC's LAN IP\>:8000/ — the app prints the URL on startup. On Windows, allow the port through the firewall once (the prompt appears on first launch).
+
+The page shows the **last withdrawn number huge on screen** and, behind a collapsible "Full state" section, the full withdrawn/available lists. It only ever *reads* the game state — nobody on the network can draw or cancel numbers. A language button on the page switches only the page's own text between Portuguese and English; the desktop announcer is unaffected. Change the bind address/port with `BINGO_WEB_HOST` / `BINGO_WEB_PORT` (defaults: `0.0.0.0:8000`). The JSON API is available at `/api/state` and `/api/last-withdrawn`.
+
 ## 🛠️ Developer Setup
 
 Prerequisite: **Python 3.12** (with pip and venv). Python is not auto-installed.

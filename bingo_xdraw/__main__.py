@@ -5,10 +5,11 @@ import azure.cognitiveservices.speech as speechsdk
 
 # Absolute import: PyInstaller runs __main__.py as a top-level script, where a
 # relative import would fail. Works for both `python -m bingo_xdraw` and frozen.
-from bingo_xdraw.utils import (save_numbers_to_file, load_numbers_from_file, withdraw_number,
-                               cancel_withdraw, add_number, check_bingo, initialize_speech_service,
-                               speak_local_tts, speak_google_tts, get_resource_path,
-                               get_bingo_data_path)
+from bingo_xdraw.state import GameState
+from bingo_xdraw.utils import (save_numbers_to_file, load_numbers_from_file, check_bingo,
+                               initialize_speech_service, speak_local_tts, speak_google_tts,
+                               get_resource_path, get_bingo_data_path)
+from bingo_xdraw.webserver import shutdown_web_server, start_web_server
 
 if __name__ == "__main__":
     # Initialize speech service for additional voice features, or Google TTS / local TTS can be used.
@@ -36,9 +37,12 @@ if __name__ == "__main__":
     # Default max bingo number
     max_bingo_number = 0
 
-    # Initialize bingo_numbers and withdrawn_numbers (writable, next to the exe/script)
+    # Initialize bingo_numbers and withdrawn_numbers (writable, next to the exe/script).
+    # GameState owns both lists (thread-safe) so the web server can read snapshots.
     bingo_data_path = str(get_bingo_data_path())
-    bingo_numbers, withdrawn_numbers = load_numbers_from_file(bingo_data_path, max_bingo_number)
+    loaded_bingo, loaded_withdrawn = load_numbers_from_file(bingo_data_path, max_bingo_number)
+    state = GameState(loaded_bingo, loaded_withdrawn)
+    initial_state = state.snapshot()
 
     # Define the layout of the GUI
     layout = [
@@ -55,10 +59,10 @@ if __name__ == "__main__":
             sg.InputText(default_text=str(max_bingo_number), key="-MaxBingoNumber-", size=(10, 1)), 
             sg.Button("Create Bingo Numbers", size=(20, 1))],
         [sg.Text("Bingo Numbers: ", font=("Helvetica", 12))],
-        [sg.Multiline(", ".join(map(str, bingo_numbers)), size=(60, 4), key="-BingoNumbers-", disabled=True, 
+        [sg.Multiline(", ".join(map(str, initial_state["bingo_numbers"])), size=(60, 4), key="-BingoNumbers-", disabled=True,
                         autoscroll=True, expand_x=True, expand_y=True, font=('Helvetica', 12))],
         [sg.Text("Withdrawn Bingo Numbers: ", font=("Helvetica", 12))],
-        [sg.Multiline(", ".join(map(str, withdrawn_numbers)), size=(60, 4), key="-WithdrawnNumbers-", disabled=True,
+        [sg.Multiline(", ".join(map(str, initial_state["withdrawn_numbers"])), size=(60, 4), key="-WithdrawnNumbers-", disabled=True,
         autoscroll=True, expand_x=True, expand_y=True, font=('Helvetica', 12))],
         [sg.Button("Withdraw Number", size=(15, 2), button_color=('white', 'green')),
             sg.Button("Cancel Last Withdraw", size=(20, 2), button_color=('white', 'red'))],
@@ -73,19 +77,29 @@ if __name__ == "__main__":
     window = sg.Window("BingoXDraw", layout, resizable=True, finalize=True, size=(800, 600),
                        icon=str(get_resource_path("assets", "bingo_icon.ico")))
 
+    # Read-only web status page (last number big, full state on request),
+    # served from a background thread; the GUI stays in control of the game.
+    web_server = start_web_server(state)
+
+    def refresh_display():
+        snap = state.snapshot()
+        window["-BingoNumbers-"].update(", ".join(map(str, snap["bingo_numbers"])))
+        window["-WithdrawnNumbers-"].update(", ".join(map(str, snap["withdrawn_numbers"])))
+
     while True:
         event, values = window.read()
 
         if event == sg.WIN_CLOSED or event == "Exit":
+            shutdown_web_server(web_server)
             # Save current state before closing the window
-            save_numbers_to_file(bingo_data_path, bingo_numbers, withdrawn_numbers)
+            save_numbers_to_file(bingo_data_path, state.bingo_numbers, state.withdrawn_numbers)
             break
         elif event == "Withdraw Number":
             # Play a random withdrawn sound
             random.choice(withdraw_sounds).play()
 
             # Withdraw a number from the available bingo numbers and add it to the withdrawn list
-            withdrawn_number = withdraw_number(bingo_numbers, withdrawn_numbers)
+            withdrawn_number = state.withdraw()
 
             if withdrawn_number is not None:
                 # Only use TTS if a provider is selected (not "None")
@@ -117,14 +131,13 @@ if __name__ == "__main__":
                         speak_local_tts(withdrawn_number_text, language=lang_code)
 
                 # Update GUI display after withdrawal
-                window["-BingoNumbers-"].update(", ".join(map(str, bingo_numbers)))
-                window["-WithdrawnNumbers-"].update(", ".join(map(str, withdrawn_numbers)))
+                refresh_display()
                 # Display a popup message for the withdrawn number
                 sg.popup(f"Withdrew number: {withdrawn_number}")
             else:
                 sg.popup("No more numbers left to withdraw!")
         elif event == "Cancel Last Withdraw":
-            if withdrawn_numbers:
+            if state.withdrawn_numbers:
                 # Confirm before canceling the last withdrawal
                 confirm_cancel = sg.popup_yes_no("This will cancel the last withdrawal. Do you want to proceed?",
                                                 title="Warning")
@@ -133,9 +146,8 @@ if __name__ == "__main__":
                     cancel_sound.play()
 
                     # Cancel the last withdrawal and update GUI display
-                    canceled_number = cancel_withdraw(bingo_numbers, withdrawn_numbers)
-                    window["-BingoNumbers-"].update(", ".join(map(str, bingo_numbers)))
-                    window["-WithdrawnNumbers-"].update(", ".join(map(str, withdrawn_numbers)))
+                    canceled_number = state.cancel_withdraw()
+                    refresh_display()
                     sg.popup(f"Canceled withdrawal of number: {canceled_number}")
             else:
                 sg.popup("No withdrawal to cancel!")
@@ -143,11 +155,10 @@ if __name__ == "__main__":
             try:
                 # Convert input to an integer and add to bingo numbers
                 number_to_add = int(values["-AddNumber-"])
-                success, message = add_number(bingo_numbers, withdrawn_numbers, number_to_add)
+                success, message = state.add_number(number_to_add)
                 if success:
                     # Update GUI display after adding a number
-                    window["-BingoNumbers-"].update(", ".join(map(str, bingo_numbers)))
-                    window["-WithdrawnNumbers-"].update(", ".join(map(str, withdrawn_numbers)))
+                    refresh_display()
                 # Display a popup message for the result
                 sg.popup(message)
             except ValueError:
@@ -160,20 +171,18 @@ if __name__ == "__main__":
                 try:
                     # Convert input to an integer and create new bingo numbers
                     max_bingo_number = int(values["-MaxBingoNumber-"])
-                    bingo_numbers = list(range(1, max_bingo_number + 1))
-                    withdrawn_numbers = []  # Reset withdrawn numbers
+                    state.reset(max_bingo_number)  # Reset withdrawn numbers
                     # Update GUI display after creating new bingo numbers
-                    window["-BingoNumbers-"].update(", ".join(map(str, bingo_numbers)))
-                    window["-WithdrawnNumbers-"].update("")
+                    refresh_display()
                     # Save the new state to the file
-                    save_numbers_to_file(bingo_data_path, bingo_numbers, withdrawn_numbers)
+                    save_numbers_to_file(bingo_data_path, state.bingo_numbers, state.withdrawn_numbers)
                 except ValueError:
                     sg.popup("Invalid input. Please enter a valid number for Max Bingo Number.")
         elif event == "Check Numbers":
             try:
                 # Convert input to a list of integers and check bingo status
                 numbers_to_check = list(map(int, values["-NumbersToCheck-"].split(',')))
-                results, is_bingo = check_bingo(numbers_to_check, withdrawn_numbers)
+                results, is_bingo = check_bingo(numbers_to_check, state.withdrawn_numbers)
                 # Play win or loss sound accordingly
                 win_sound.play() if is_bingo else loss_sound.play()
                 # Prepare result text for display in a popup
