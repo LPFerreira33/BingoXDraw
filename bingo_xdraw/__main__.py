@@ -9,7 +9,7 @@ from bingo_xdraw.state import GameState
 from bingo_xdraw.utils import (save_numbers_to_file, load_numbers_from_file, check_bingo,
                                initialize_speech_service, speak_local_tts, speak_google_tts,
                                get_resource_path, get_bingo_data_path)
-from bingo_xdraw.webserver import shutdown_web_server, start_web_server
+from bingo_xdraw.webserver import get_lan_ip, shutdown_web_server, start_web_server
 
 if __name__ == "__main__":
     # Initialize speech service for additional voice features, or Google TTS / local TTS can be used.
@@ -44,10 +44,23 @@ if __name__ == "__main__":
     state = GameState(loaded_bingo, loaded_withdrawn)
     initial_state = state.snapshot()
 
+    # Start the read-only web status page first, so the actual bound port
+    # can be shown in the layout below.
+    web_server = start_web_server(state)
+    if web_server is not None:
+        web_port = web_server.server_address[1]
+        web_url_text = f"http://{get_lan_ip()}:{web_port}/"
+    else:
+        web_url_text = "Web page unavailable (port in use)"
+
     # Define the layout of the GUI
     layout = [
         [sg.Text("BingoXDraw", font=("Helvetica", 20), justification='center')],
         [sg.Text("Let's play some bingo!", font=("Helvetica", 14))],
+        [sg.Text("Web page:", font=("Helvetica", 12)),
+            sg.InputText(web_url_text, key="-WebUrl-", readonly=True, size=(34, 1),
+                         font=("Helvetica", 12)),
+            sg.Button("Copy", key="-CopyWebUrl-", tooltip="Copy the web page URL to the clipboard")],
         [sg.Text("Text-to-Speech Provider:", font=("Helvetica", 12)),
             sg.Radio("None", "-TTSProvider-", key="-UseTTSNone-"),
             sg.Radio("Azure Speech", "-TTSProvider-", default=(use_azure and True or False), key="-UseTTSAzure-", disabled=(not use_azure)),
@@ -73,13 +86,10 @@ if __name__ == "__main__":
         [sg.Button("Exit", size=(10, 2), button_color=('white', 'grey'))],
     ]
 
-    # Create the window with resizable option
-    window = sg.Window("BingoXDraw", layout, resizable=True, finalize=True, size=(800, 600),
+    # Create the window with resizable option. No fixed size: the window is
+    # sized to fit the layout, so added rows can never push Exit off-screen.
+    window = sg.Window("BingoXDraw", layout, resizable=True, finalize=True,
                        icon=str(get_resource_path("assets", "bingo_icon.ico")))
-
-    # Read-only web status page (last number big, full state on request),
-    # served from a background thread; the GUI stays in control of the game.
-    web_server = start_web_server(state)
 
     def refresh_display():
         snap = state.snapshot()
@@ -89,7 +99,11 @@ if __name__ == "__main__":
     while True:
         event, values = window.read()
 
-        if event == sg.WIN_CLOSED or event == "Exit":
+        if event == "-CopyWebUrl-":
+            window.TKroot.clipboard_clear()
+            window.TKroot.clipboard_append(values["-WebUrl-"])
+            window.TKroot.update_idletasks()
+        elif event == sg.WIN_CLOSED or event == "Exit":
             shutdown_web_server(web_server)
             # Save current state before closing the window
             save_numbers_to_file(bingo_data_path, state.bingo_numbers, state.withdrawn_numbers)
